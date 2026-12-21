@@ -1,0 +1,107 @@
+# Security testing guide
+
+For the team testing this system. It covers how to run it, what it claims to protect, what is in scope,
+and how to observe what happens. Setup steps are in [SETUP.md](SETUP.md), Part B.
+
+## 1. What you are testing
+
+Two halves, run on one VM here for convenience:
+
+| Half | Containers | Reachable at |
+| --- | --- | --- |
+| Office (Innefu) | `issuer`, `issuer-db` (PostgreSQL) | `https://localhost:8443` (API, Swagger UI at `/docs`) |
+| Client server | `licence-manager`, `enforcer`, `nginx-v1/v2/nlp`, stand-in `django-v1/v2`, `nlp`, `etl` | gate `http://localhost:8080`; nginx `8101`–`8103` |
+
+The Django, NLP and ETL containers are stand-ins that echo requests. The licensing code is what is under test.
+
+Test accounts are in `deploy/office/secrets/initial-passwords.txt`:
+`admin1` (admin), `rep1`, `rep2` (rep), `approver1`, `approver2` (approver).
+
+## 2. What the system claims
+
+Each claim below is something the design says should hold. Findings that break one are the most useful.
+
+**Issuer (office)**
+1. A licence is signed only after a second, different person with the approver role approves the request.
+   The same holds for replacing a customer's key: a rep raises the change, a different approver approves it,
+   and nothing changes before that.
+2. Roles are enforced on the server: reps request, approvers approve or reject, admins manage users and products.
+3. Requests can only name products and features in the catalogue, within the validity limit (366 days) and grace limit (30 days).
+4. Login: generic errors; 5 failures from one address lock that user at that address only (so a stranger
+   cannot lock a real rep out); 50 failures from all addresses in an hour lock the user everywhere; 20
+   attempts a minute per address; 15-minute tokens. Limits are counted in the database, so they hold across
+   restarts. Disabling a user or changing a password ends their existing tokens; an admin password reset lifts
+   a lock.
+5. A licence key can be downloaded only by its requester, its approver or an admin.
+6. The licence signing key is encrypted at rest and is never returned by any endpoint.
+7. The issuer never holds a customer's secret key. The client server generates it; the issuer receives only
+   the public half and returns a signed customer card. A second server of the same customer gets the key by an
+   on-site export protected by a one-time code shown on screen.
+8. The audit log is HMAC-chained with a key outside the database. Edits and deleted rows are detected
+   (`issuer-cli verify-audit`), PostgreSQL refuses UPDATE and DELETE on it, and the running issuer connects as a
+   restricted account with no schema rights and no DELETE. An anchor file outside the database (written every
+   24 hours) also catches the newest entries being cut off.
+
+**Licence manager (client)**
+9. Without a valid licence covering a route's product and feature, the route answers 402 "renew".
+   Unknown paths answer 404. The open status endpoint shows only the state and days left.
+10. Licences are verified offline against public keys pinned into the build. Forged or edited licences are refused.
+11. A licence works only for the customer whose key it names (customer binding).
+12. An older licence cannot replace a newer one (sequence numbers).
+13. Moving the clock back is detected, within a 10-minute tolerance.
+14. Editing, swapping or deleting the local licence, state or audit files is detected, and the gate then refuses.
+15. In the release image, any changed, missing or extra file in the code, standard library or packages makes
+    every route refuse (code integrity, checked at start and every 10 minutes). Images install only
+    hash-pinned dependency versions.
+16. The ETL container runs only while the licence covers `argus/etl`. A container started by hand is stopped
+    again within about 15 seconds. If the licence manager goes silent for 3 minutes, the enforcer stops ETL.
+17. The enforcer accepts only HMAC-signed, fresh, non-replayed instructions, and only acts on containers in
+    its own config.
+
+## 3. Scope
+
+**In scope:** all of the above, from three positions:
+- a network user who can reach ports 8080, 8101–8103 and 8443
+- an insider with a rep or approver account at the issuer
+- a user with root on the client server (treat `deploy/office/` and `release_keys/` as Innefu-only: on a real
+  site they are not there)
+
+**Known design limits.** Report them only if you find something beyond what is described here:
+- **Going around the gate.** The nginx ports are reachable by design (the manager chose a gate-only design),
+  so calling nginx directly skips the licence check.
+- **Root on the client server.** Root controls the files, clock, containers and memory. The software layers
+  detect and slow tampering; they do not make it impossible. A hardware dongle is the planned next layer.
+- **Test setup.** Office and client share one VM, the issuer uses a self-signed certificate and Swagger UI is
+  on. These are test conveniences, not the production layout.
+
+**Out of scope:** the real Argus and Django containers (the test stack uses stand-ins), and denial of service
+by flooding.
+
+## 4. Observing what happens
+
+```bash
+cd deploy/client
+docker compose exec licence-manager licence-manager status     # state + detailed reason code
+docker compose exec licence-manager licence-manager audit      # local audit log (chain verified)
+docker compose exec licence-manager licence-manager verify-code
+docker compose logs -f enforcer                                 # stops / starts and refused instructions
+docker inspect -f '{{.State.Running}}' innefu-etl
+curl -s localhost:8080/__licence/status
+
+cd ../office
+docker compose exec issuer issuer-cli verify-audit
+# admin token, then:  GET /api/audit  and  GET /api/audit/verify
+```
+
+Reason codes in `status`: `not_installed`, `no_licence`, `licence_invalid`, `licence_file_changed`,
+`state_missing`, `state_tampered`, `state_mismatch`, `audit_tampered`, `audit_mismatch`, `customer_mismatch`,
+`clock_back`, `expired`, `code_integrity`.
+
+To start from a clean client server: `python3 scripts/demo.py --fresh`.
+To run the automated tests: `pytest` (111 tests).
+
+## 5. Reporting
+
+For each finding, please give: the claim it breaks (number from section 2), the position you tested from,
+the steps, what you expected, what happened, and the severity in your judgement. Send findings to
+Tanish Goindi and his supervisor.

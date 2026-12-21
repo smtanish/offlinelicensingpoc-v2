@@ -1,0 +1,7 @@
+# Enforcer image: Python standard library only, one file. Holds the Docker socket; nothing else does.
+ARG PYTHON_IMAGE=python:3.12-slim
+FROM ${PYTHON_IMAGE}
+ENV PYTHONDONTWRITEBYTECODE=1
+COPY enforcer/enforcer.py /app/enforcer.py
+EXPOSE 9000
+ENTRYPOINT ["python3", "-I", "/app/enforcer.py", "/etc/innefu-enforcer/enforcer.toml"]

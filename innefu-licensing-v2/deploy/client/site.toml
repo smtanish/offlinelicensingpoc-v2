@@ -1,0 +1,15 @@
+# Site configuration — written at install time for THIS server. It says where things are.
+# It cannot add routes or relax the policy: every upstream must match a route in policy.toml.
+
+[site]
+data_dir = "/var/lib/innefu-licence"
+backup_dir = "/var/lib/innefu-licence-backup"
+enforcer_url = "http://enforcer:9000"
+enforcer_secret_file = "/run/secrets/enforcer_secret"
+max_body_mb = 50
+upstream_timeout_seconds = 60
+
+[upstreams]
+"/v1/" = "http://nginx-v1:80"
+"/v2/" = "http://nginx-v2:80"
+"/nlp/" = "http://nginx-nlp:80"

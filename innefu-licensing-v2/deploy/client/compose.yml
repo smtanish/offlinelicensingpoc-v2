@@ -1,0 +1,104 @@
+# CLIENT side: a stand-in of the client's server with the licence manager in front of the APIs.
+#   client app -> licence-manager :8080 -> nginx-v1 / nginx-v2 / nginx-nlp -> django-v1 / django-v2 / nlp
+#   enforcer (holds the Docker socket) stops / starts the ETL container on the manager's word.
+# The Django, NLP and ETL containers here are stand-ins (stubs/), not the real products.
+# The nginx ports 8101-8103 are published on purpose: on a real site they are reachable too, and going
+# around the licence manager is a known, accepted weakness (gate-only design). See the test guide.
+name: innefu-client
+
+x-hardening: &hardening
+  init: true                               # a tiny init as PID 1, so stop signals are handled promptly
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  licence-manager:
+    <<: *hardening
+    image: innefu/licence-manager:2.0
+    ports:
+      - "8080:8080"
+    volumes:
+      - licence-data:/var/lib/innefu-licence
+      - licence-backup:/var/lib/innefu-licence-backup
+      - ./site.toml:/etc/innefu-licence/site.toml:ro
+      - ./incoming:/incoming:ro            # where the rep copies bundle and licence files
+    environment:
+      INNEFU_SITE: /etc/innefu-licence/site.toml
+    secrets: [enforcer_secret]
+    networks: [front, back]
+    depends_on: [enforcer, nginx-v1, nginx-v2, nginx-nlp]
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-S", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/__licence/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  enforcer:
+    <<: *hardening
+    image: innefu/licence-enforcer:2.0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./enforcer.toml:/etc/innefu-enforcer/enforcer.toml:ro
+    secrets: [enforcer_secret]
+    networks: [back]                       # no published port
+
+  nginx-v1:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/v1.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["8101:80"]
+    networks: [front, back]
+    depends_on: [django-v1]
+    restart: unless-stopped
+  nginx-v2:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/v2.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["8102:80"]
+    networks: [front, back]
+    depends_on: [django-v2]
+    restart: unless-stopped
+  nginx-nlp:
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/nlp.conf:/etc/nginx/conf.d/default.conf:ro"]
+    ports: ["8103:80"]
+    networks: [front, back]
+    depends_on: [nlp]
+    restart: unless-stopped
+
+  django-v1:
+    <<: *hardening
+    image: innefu/stub-service:2.0
+    environment: {SERVICE_NAME: django-v1}
+    networks: [back]
+  django-v2:
+    <<: *hardening
+    image: innefu/stub-service:2.0
+    environment: {SERVICE_NAME: django-v2, REQUIRE_BEARER: "1"}
+    networks: [back]
+  nlp:
+    <<: *hardening
+    image: innefu/stub-service:2.0
+    environment: {SERVICE_NAME: nlp}
+    networks: [back]
+  etl:
+    <<: *hardening
+    image: innefu/stub-service:2.0
+    container_name: innefu-etl             # the enforcer's config names this container
+    command: ["/opt/venv/bin/python", "-u", "-m", "stubs.etl"]
+    networks: [back]
+    restart: "no"                          # stopped by the enforcer; it starts it again when licensed
+
+networks:
+  front: {}
+  back:
+    internal: true
+
+volumes:
+  licence-data: {}
+  licence-backup: {}
+
+secrets:
+  enforcer_secret: {file: ./secrets/enforcer_secret.txt}

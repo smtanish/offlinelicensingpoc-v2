@@ -1,0 +1,36 @@
+# Licence policy — written by Innefu, shipped inside the release, covered by the signed code manifest.
+# Any request path not listed here is refused (404). Editing this file in a release build breaks the
+# code-integrity check and every licence is then treated as invalid.
+
+[policy]
+check_interval_seconds = 30      # how often the enforcer is told what should run
+clock_tolerance_minutes = 10     # how far back the clock may move before it counts as tampering
+integrity_recheck_minutes = 10
+renew_status_code = 402          # HTTP status of the "please renew" answer
+
+# Django v1 (no authentication of its own)
+[[route]]
+prefix = "/v1/"
+product = "argus"
+feature = "analytics"
+on_invalid = "renew"
+
+# Django v2 (JWT authentication; its own token check still applies after the licence check)
+[[route]]
+prefix = "/v2/"
+product = "argus"
+feature = "analytics"
+on_invalid = "renew"
+
+# NLP API
+[[route]]
+prefix = "/nlp/"
+product = "argus"
+feature = "nlp"
+on_invalid = "renew"
+
+# The ETL container group runs only while the licence covers argus/etl.
+[[enforce]]
+product = "argus"
+feature = "etl"
+group = "etl"

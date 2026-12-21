@@ -1,0 +1,14 @@
+# Enforcer configuration — which real containers each group means on this server.
+
+[enforcer]
+listen_port = 9000
+secret_file = "/run/secrets/enforcer_secret"
+docker_socket = "/var/run/docker.sock"
+deadman_seconds = 180          # no valid report from the manager for this long -> stop every group
+startup_grace_seconds = 90     # after the enforcer starts, wait this long for the first report
+reconcile_seconds = 15         # re-apply the wanted state this often (undoes a manual `docker start`)
+stop_timeout_seconds = 10
+
+[groups.etl]
+containers = ["innefu-etl"]
+start_when_running = true      # start it again automatically once the licence is valid

@@ -1,0 +1,42 @@
+# Licence manager image. Built at Innefu (scripts/release.sh), shipped to the client as an image.
+# Build context: the repository root. Needs two BuildKit secrets: code_signing_key, code_signing_pass.
+ARG PYTHON_IMAGE=python:3.12-slim
+
+# ---- stage 1: compile with Cython --------------------------------------------------------------------
+FROM ${PYTHON_IMAGE} AS build
+ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev binutils \
+ && rm -rf /var/lib/apt/lists/*
+COPY requirements-build.lock /tmp/build.lock
+RUN python3 -m venv /opt/buildtools \
+ && /opt/buildtools/bin/pip install --require-hashes --no-deps -r /tmp/build.lock
+WORKDIR /src
+COPY licensing_common/ licensing_common/
+COPY manager/ manager/
+COPY deploy/client/policy.toml policy.toml
+COPY keys/licence_keys.json keys/code_signing_public.json keys/
+COPY scripts/build_manager_release.py scripts/
+RUN /opt/buildtools/bin/python scripts/build_manager_release.py --src /src --out /out/app --keys /src/keys
+
+# ---- stage 2: runtime image, then hash and sign everything that runs ---------------------------------
+FROM ${PYTHON_IMAGE}
+ENV PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+COPY requirements-manager.lock /tmp/requirements.lock
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --require-hashes --no-deps -r /tmp/requirements.lock && rm /tmp/requirements.lock
+RUN groupadd -g 10001 innefu && useradd -u 10001 -g 10001 -M -s /usr/sbin/nologin innefu \
+ && mkdir -p /var/lib/innefu-licence /var/lib/innefu-licence-backup /etc/innefu-licence /incoming \
+ && chown innefu:innefu /var/lib/innefu-licence /var/lib/innefu-licence-backup \
+ && printf '#!/bin/sh\nexec python3 -I -S /app/run_manager.py "$@"\n' > /usr/local/bin/licence-manager \
+ && chmod 755 /usr/local/bin/licence-manager
+COPY --from=build /out/app /app
+COPY scripts/sign_release.py /build/sign_release.py
+RUN --mount=type=secret,id=code_signing_key,required=true \
+    --mount=type=secret,id=code_signing_pass,required=true \
+    /opt/venv/bin/python -B /build/sign_release.py --app /app --venv /opt/venv \
+        --key /run/secrets/code_signing_key --pass-file /run/secrets/code_signing_pass \
+ && rm -rf /build
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["python3", "-I", "-S", "/app/run_manager.py"]
+CMD ["serve"]

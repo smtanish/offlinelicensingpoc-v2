@@ -1,0 +1,199 @@
+# Setup from scratch
+
+There are two places to run this:
+
+- **Part A — your Windows laptop (Cursor).** Run the automated tests. No Docker needed.
+- **Part B — a Linux VM with Docker.** Run the full system: office stack, release build, client stack, demo.
+  This is what the security team uses.
+
+Version 2 lives in its **own folder and its own repository**. The old PoC folder stays as it is.
+
+---
+
+## Part A — Windows laptop
+
+### A1. Put the project in a new folder
+
+Unzip `innefu-licensing-v2.zip` to, for example:
+
+```
+C:\Users\tanish.goindi\Downloads\innefu-licensing-v2
+```
+
+Open that folder in Cursor (File → Open Folder), then open a terminal (Terminal → New Terminal).
+
+### A2. Create a virtual environment and install the requirements
+
+Script activation is blocked on the office laptop, so call the venv's Python directly:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+```
+
+### A3. Run the tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+Expected: `111 passed`. The tests cover the issuer (logins, roles, two-person approval, limits, audit log),
+the licence manager (binding, sequence, clock, expiry, tampered files) and the enforcer.
+
+### A4. Put it on GitHub as a new private repository
+
+1. On github.com, create a new **private** repository named `innefu-licensing-v2`, with no README.
+2. In the Cursor terminal, inside the project folder:
+
+```powershell
+git init
+git branch -M main
+git add .
+git status
+```
+
+3. Check the `git status` list. None of these may appear: `secrets`, `keys`, `release_keys`, `.pem`, `.key`,
+   `.lic`, `.bundle`, `.venv`. The `.gitignore` already excludes them.
+4. Commit and push:
+
+```powershell
+git commit -m "Licensing v2: issuer, licence manager, enforcer, tests"
+git remote add origin https://github.com/smtanish/innefu-licensing-v2.git
+git push -u origin main
+```
+
+---
+
+## Part B — Linux VM with Docker (full system)
+
+Tested on Ubuntu 24.04 with Docker Engine 29 and Compose v2. Allow about 4 GB of RAM and 10 GB of disk.
+
+### B1. Install Docker and Python
+
+```bash
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 docker-buildx python3-venv git
+sudo usermod -aG docker $USER      # then log out and back in
+docker compose version             # should print v2.x
+```
+
+### B2. Get the code and the Python tools
+
+```bash
+git clone https://github.com/smtanish/innefu-licensing-v2.git
+cd innefu-licensing-v2
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+```
+
+Keep the venv activated for the steps below: the scripts use `python3` and need its packages.
+
+### B3. Office side: the issuer
+
+```bash
+./scripts/setup_office.sh
+```
+
+This creates the office secrets in `deploy/office/secrets/` and builds and starts the issuer with PostgreSQL.
+A one-off `issuer-init` step creates the tables, the audit-log trigger and a restricted database account
+(`issuer_app`). The running issuer uses only that account, which cannot change the tables or delete anything.
+It creates the licence signing key, the test users (`admin1`, `rep1`, `rep2`, `approver1`, `approver2`) and
+the product `argus` (features `analytics`, `nlp`, `etl`, `ocr`, `export`). It also exports the public key to
+`keys/licence_keys.json`.
+
+- Passwords for the test users: `deploy/office/secrets/initial-passwords.txt`
+- Issuer API and Swagger UI: `https://localhost:8443/docs` (self-signed certificate)
+
+### B4. Release build: the client images
+
+```bash
+./scripts/release.sh
+```
+
+This creates Innefu's code-signing key in `release_keys/` on first run. It then builds the licence manager:
+compiled with Cython, with a signed manifest covering its code, the Python standard library and its
+packages. It also builds the enforcer and the stand-in product containers. Allow a few minutes.
+It ends with `code integrity OK`.
+
+### B5. Client side: the stand-in client server
+
+```bash
+./scripts/setup_client.sh
+```
+
+This starts the licence manager on port 8080, the enforcer, three nginx containers (ports 8101–8103) and the
+stand-in Django v1, Django v2, NLP and ETL containers. With no licence installed yet, the gate answers 402
+and the enforcer stops the ETL container within about 30 seconds.
+
+### B6. Run the end-to-end demo
+
+```bash
+python3 scripts/demo.py --fresh
+```
+
+The demo creates the customer key on the client server, registers its public half at the issuer, installs the
+signed customer card, raises a request, has it approved by a second person, installs the licence and checks
+every result. Expected last line: `15/15 checks passed`.
+`--fresh` wipes the client's licence data first, so it can be run any number of times.
+
+### B7. Doing the steps by hand
+
+```bash
+# client status (detailed reason when blocked)
+cd deploy/client
+docker compose exec licence-manager licence-manager status
+# first-time setup on a client server
+docker compose exec licence-manager licence-manager create-key       # prints the PUBLIC key for the portal
+#   rep registers the customer with that key (POST /api/customers) and copies the returned card to incoming/
+docker compose exec licence-manager licence-manager install-card /incoming/customer.card
+# install a licence the rep copied into deploy/client/incoming/
+docker compose exec licence-manager licence-manager install /incoming/licence.lic
+# a second server of the SAME customer: export here, import there (the one-time code is shown on screen)
+docker compose exec -T licence-manager licence-manager export-key > incoming/key-export.bundle
+docker compose exec licence-manager licence-manager import-key /incoming/key-export.bundle --code XXXXX-XXXXX-XXXXX-XXXXX
+# replacing a customer's key (e.g. a rebuilt server): rotate-key here, then a rep raises the change at the
+# portal (POST /api/customers/<id>/rotate-key), a DIFFERENT approver approves it
+# (POST /api/key-changes/<id>/approve), and the new card is installed with install-card
+docker compose exec licence-manager licence-manager rotate-key
+# local audit log and code check
+docker compose exec licence-manager licence-manager audit
+docker compose exec licence-manager licence-manager verify-code
+# office audit chain, checked against its anchors (also written automatically every 24 hours)
+cd ../office
+docker compose exec issuer issuer-cli verify-audit
+docker compose exec issuer issuer-cli anchor-audit
+```
+
+### B8. Stop, reset, remove
+
+```bash
+cd deploy/client && docker compose down        # stop (licence data kept)
+cd deploy/client && docker compose down -v     # stop and wipe licence data
+cd deploy/office && docker compose down -v     # stop and wipe the issuer database and signing key
+```
+
+Wiping the office stack creates a new signing key on the next setup. The client images must then be rebuilt
+with `./scripts/release.sh`, because they pin the old public key.
+
+### B9. Refreshing the dependency locks
+
+The images install exact, hash-checked versions from `requirements-*.lock`. To move to newer versions, edit
+the ranges in `requirements-*.txt`, then run `./scripts/lock_requirements.sh` and review the diff.
+
+---
+
+## Where the secrets are, and what never leaves Innefu
+
+| File | Holds | Lives |
+| --- | --- | --- |
+| `deploy/office/secrets/*` | database owner and app passwords, keystore passphrase, JWT secret, audit key, TLS key | issuer server only |
+| issuer volume `/anchors/audit-anchors.log` | audit-chain anchors; copy it off the server regularly | issuer server + a backup |
+| issuer volume `/data/keystore.json` | licence signing key (encrypted) | issuer server only |
+| `release_keys/` | code-signing key (encrypted) and its passphrase | Innefu release machine only |
+| `keys/` | public keys only | used for the release build |
+| `deploy/client/secrets/enforcer_secret.txt` | shared secret between licence manager and enforcer | client server |
+
+In this test setup the office and client halves sit on one VM for convenience. In a real deployment, only the
+client images and `deploy/client/` go to a client site (`SAVE=1 ./scripts/release.sh` writes the images to
+`dist/` for `docker load`).

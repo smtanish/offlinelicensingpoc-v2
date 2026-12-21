@@ -1,0 +1,4 @@
+# Everything needed to run the test suite on a laptop (no Docker needed)
+-r requirements-issuer.txt
+httpx>=0.27,<1
+pytest>=8
