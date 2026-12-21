@@ -5,6 +5,8 @@ There are two places to run this:
 - **Part A — your Windows laptop (Cursor).** Run the automated tests. No Docker needed.
 - **Part B — a Linux VM with Docker.** Run the full system: office stack, release build, client stack, demo.
   This is what the security team uses.
+- **Part C — a real client server.** Which parts of `deploy/client/` are stand-ins and what to change for a
+  real Argus install.
 
 Version 2 lives in its **own folder and its own repository**. The old PoC folder stays as it is.
 
@@ -180,6 +182,67 @@ with `./scripts/release.sh`, because they pin the old public key.
 
 The images install exact, hash-checked versions from `requirements-*.lock`. To move to newer versions, edit
 the ranges in `requirements-*.txt`, then run `./scripts/lock_requirements.sh` and review the diff.
+
+---
+
+## Part C — Adapting to a real client server
+
+Everything in `deploy/client/` except the licence manager and the enforcer is a **stand-in** for the
+client's own system, so the test stack can run without Argus. That covers the nginx containers and their
+configs, ports 8101–8103, and the `stubs/` Django, NLP and ETL containers. Some of the files also contain
+assumptions about the real system that nobody has checked yet. Before the first real install, get these
+facts from the Argus team:
+
+- the names of the real nginx containers, and the Docker network they are on
+- the port each nginx listens on inside that network
+- the URL paths the desktop app calls on each API
+- the exact name of the ETL container, and its `restart:` setting
+- which product and feature codes each API and the ETL should belong to
+
+### What is reusable as it is
+
+The `licence-manager` and `enforcer` images and their Dockerfiles, the guard, the proxy and the enforcer
+logic. None of them depends on what sits behind the gate.
+
+### What must be replaced or edited
+
+| File | What it assumes now | What to do for a real client | Needs a new release build? |
+| --- | --- | --- | --- |
+| `compose.yml` | Brings up its own nginx, Django, NLP and ETL stand-ins | Don't ship those services. Add only `licence-manager` and `enforcer` to the client's existing compose (or run them as a second compose project), and attach `licence-manager` to the network the real nginx containers are on | No |
+| `nginx/*.conf` | Point at the stand-in containers `django-v1`, `django-v2` and `nlp` | Not used. The client's own nginx and its config stay as they are | No |
+| `site.toml` `[upstreams]` | `http://nginx-v1:80`, `http://nginx-v2:80`, `http://nginx-nlp:80` | Set each address to the real nginx name and port on the shared network | No: it is read at start-up, so restart `licence-manager` |
+| `enforcer.toml` `[groups.etl]` | The ETL container is called `innefu-etl` | Put the real ETL container name(s) in `containers` | No: restart `enforcer` |
+| `policy.toml` | The desktop app calls paths under `/v1/`, `/v2/` and `/nlp/`; both Django APIs are `argus/analytics`, NLP is `argus/nlp` and ETL is `argus/etl` | Set the prefixes and the product and feature codes to match the real API paths and the issuer's product catalogue (`issuer-cli add-product`) | **Yes.** The policy is inside the signed image. Edit it, run `./scripts/release.sh`, and ship the new images |
+| `secrets/enforcer_secret.txt` | Created by `setup_client.sh` | Create a fresh random one per client server, and never reuse one | No |
+
+### Points to check while doing it
+
+- **The desktop app's base URL must change** to the licence manager (port 8080 by default) plus the route
+  prefix, for example `http://<server>:8080/v1/`. By default the prefix is removed before the request is
+  passed on (`strip_prefix = true`), so `/v1/api/x` reaches nginx as `/api/x`. If the real API paths already
+  begin with distinct prefixes, set `strip_prefix = false` on that route in `policy.toml` and the path passes
+  through unchanged. This is a setting in the desktop app, not a change to Django.
+- **ETL restart policy.** With `restart: always`, Docker starts the ETL container again whenever Docker
+  itself restarts. The enforcer then stops it again within about 15 seconds while the licence is invalid.
+  `restart: "no"` or `unless-stopped` avoids that short window.
+- **Bypass stays possible.** The real nginx ports are still reachable unless the client's network says
+  otherwise. This is the accepted gate-only design (see the security test guide).
+- **Test it once** on a copy of the real stack before going on site: run `licence-manager status`, call
+  each API through port 8080 with and without a licence, and check that the ETL stops and starts.
+
+### Updating these files in the GitHub repository (browser, no git)
+
+To replace a file you have already uploaded (for example this `SETUP.md`):
+
+1. Open the file on GitHub, for example `innefu-licensing-v2/docs/SETUP.md`.
+2. Click the **pencil icon** (Edit this file). Select all the text in the editor and delete it, then paste in
+   the new content.
+3. Click **Commit changes…**, write a short message (for example "Add Part C: adapting to a real client"),
+   keep **Commit directly to the main branch**, and confirm.
+
+Alternatively, open the folder (for example `innefu-licensing-v2/docs/`), choose **Add file → Upload files**,
+and drop in the new file under the **same name**. GitHub replaces the old one in that commit. Either way, the
+old version stays in the repository's history.
 
 ---
 
