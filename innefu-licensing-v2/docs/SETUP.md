@@ -1,6 +1,6 @@
 # Setup from scratch
 
-There are two places to run this:
+There are two places to run this, plus notes for a real client install:
 
 - **Part A — your Windows laptop (Cursor).** Run the automated tests. No Docker needed.
 - **Part B — a Linux VM with Docker.** Run the full system: office stack, release build, client stack, demo.
@@ -44,31 +44,27 @@ the licence manager (binding, sequence, clock, expiry, tampered files) and the e
 
 ### A4. Put it on GitHub as a new private repository
 
-1. On github.com, create a new **private** repository named `innefu-licensing-v2`, with no README.
-2. In the Cursor terminal, inside the project folder:
+The repository is **https://github.com/smtanish/offlinelicensingpoc-v2** (private). The project sits in its
+`innefu-licensing-v2/` folder. It was uploaded through the browser, because the git CLI cannot be installed
+on the office laptop:
 
-```powershell
-git init
-git branch -M main
-git add .
-git status
-```
+1. On github.com, create a new **private** repository with no README.
+2. Choose **Add file → Upload files** and drag in the unzipped `innefu-licensing-v2` folder. Leave out
+   `.venv`, `.pytest_cache` and every `__pycache__` folder.
+3. Windows hides `.gitignore`, so create it with **Add file → Create new file** and paste its contents.
+4. Before sharing, check that none of these appear in the repository: `secrets`, `keys`, `release_keys`,
+   `.pem`, `.key`, `.lic`, `.bundle`, `.venv`.
 
-3. Check the `git status` list. None of these may appear: `secrets`, `keys`, `release_keys`, `.pem`, `.key`,
-   `.lic`, `.bundle`, `.venv`. The `.gitignore` already excludes them.
-4. Commit and push:
+To give the security team access: **Settings → Collaborators → Add people**, with read access.
 
-```powershell
-git commit -m "Licensing v2: issuer, licence manager, enforcer, tests"
-git remote add origin https://github.com/smtanish/innefu-licensing-v2.git
-git push -u origin main
-```
+Changing a file later: see the end of Part C.
 
 ---
 
 ## Part B — Linux VM with Docker (full system)
 
 Tested on Ubuntu 24.04 with Docker Engine 29 and Compose v2. Allow about 4 GB of RAM and 10 GB of disk.
+The VM needs internet access during setup (Docker Hub for base images, PyPI for packages).
 
 ### B1. Install Docker and Python
 
@@ -82,19 +78,23 @@ docker compose version             # should print v2.x
 ### B2. Get the code and the Python tools
 
 ```bash
-git clone https://github.com/smtanish/innefu-licensing-v2.git
-cd innefu-licensing-v2
+git clone https://github.com/smtanish/offlinelicensingpoc-v2.git
+cd offlinelicensingpoc-v2/innefu-licensing-v2
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 ```
 
-Keep the venv activated for the steps below: the scripts use `python3` and need its packages.
+The repository is private, so `git clone` asks for a GitHub username and a personal access token (not the
+account password). The token is created at GitHub → Settings → Developer settings → Personal access tokens.
+
+Keep the venv activated for the steps below: the scripts use `python3` and need its packages. The scripts are
+started with `bash scripts/...`, because a browser upload does not keep the files' "executable" flag.
 
 ### B3. Office side: the issuer
 
 ```bash
-./scripts/setup_office.sh
+bash scripts/setup_office.sh
 ```
 
 This creates the office secrets in `deploy/office/secrets/` and builds and starts the issuer with PostgreSQL.
@@ -110,7 +110,7 @@ the product `argus` (features `analytics`, `nlp`, `etl`, `ocr`, `export`). It al
 ### B4. Release build: the client images
 
 ```bash
-./scripts/release.sh
+bash scripts/release.sh
 ```
 
 This creates Innefu's code-signing key in `release_keys/` on first run. It then builds the licence manager:
@@ -121,7 +121,7 @@ It ends with `code integrity OK`.
 ### B5. Client side: the stand-in client server
 
 ```bash
-./scripts/setup_client.sh
+bash scripts/setup_client.sh
 ```
 
 This starts the licence manager on port 8080, the enforcer, three nginx containers (ports 8101–8103) and the
@@ -176,12 +176,12 @@ cd deploy/office && docker compose down -v     # stop and wipe the issuer databa
 ```
 
 Wiping the office stack creates a new signing key on the next setup. The client images must then be rebuilt
-with `./scripts/release.sh`, because they pin the old public key.
+with `bash scripts/release.sh`, because they pin the old public key.
 
 ### B9. Refreshing the dependency locks
 
 The images install exact, hash-checked versions from `requirements-*.lock`. To move to newer versions, edit
-the ranges in `requirements-*.txt`, then run `./scripts/lock_requirements.sh` and review the diff.
+the ranges in `requirements-*.txt`, then run `bash scripts/lock_requirements.sh` and review the diff.
 
 ---
 
@@ -212,7 +212,7 @@ logic. None of them depends on what sits behind the gate.
 | `nginx/*.conf` | Point at the stand-in containers `django-v1`, `django-v2` and `nlp` | Not used. The client's own nginx and its config stay as they are | No |
 | `site.toml` `[upstreams]` | `http://nginx-v1:80`, `http://nginx-v2:80`, `http://nginx-nlp:80` | Set each address to the real nginx name and port on the shared network | No: it is read at start-up, so restart `licence-manager` |
 | `enforcer.toml` `[groups.etl]` | The ETL container is called `innefu-etl` | Put the real ETL container name(s) in `containers` | No: restart `enforcer` |
-| `policy.toml` | The desktop app calls paths under `/v1/`, `/v2/` and `/nlp/`; both Django APIs are `argus/analytics`, NLP is `argus/nlp` and ETL is `argus/etl` | Set the prefixes and the product and feature codes to match the real API paths and the issuer's product catalogue (`issuer-cli add-product`) | **Yes.** The policy is inside the signed image. Edit it, run `./scripts/release.sh`, and ship the new images |
+| `policy.toml` | The desktop app calls paths under `/v1/`, `/v2/` and `/nlp/`; both Django APIs are `argus/analytics`, NLP is `argus/nlp` and ETL is `argus/etl` | Set the prefixes and the product and feature codes to match the real API paths and the issuer's product catalogue (`issuer-cli add-product`) | **Yes.** The policy is inside the signed image. Edit it, run `bash scripts/release.sh`, and ship the new images |
 | `secrets/enforcer_secret.txt` | Created by `setup_client.sh` | Create a fresh random one per client server, and never reuse one | No |
 
 ### Points to check while doing it
@@ -258,5 +258,5 @@ old version stays in the repository's history.
 | `deploy/client/secrets/enforcer_secret.txt` | shared secret between licence manager and enforcer | client server |
 
 In this test setup the office and client halves sit on one VM for convenience. In a real deployment, only the
-client images and `deploy/client/` go to a client site (`SAVE=1 ./scripts/release.sh` writes the images to
+client images and `deploy/client/` go to a client site (`SAVE=1 bash scripts/release.sh` writes the images to
 `dist/` for `docker load`).
