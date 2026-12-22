@@ -40,6 +40,10 @@ class RuleError(Exception):
         self.status = status
 
 
+def _is_code(text: str) -> bool:
+    return re.fullmatch(NAME_RE, text) is not None      # not re.match: "$" would let a trailing line break through
+
+
 def _audit(db: Session, s: Settings, actor: User | str, action: str, target: str = "", **detail) -> None:
     name = actor.username if isinstance(actor, User) else actor
     audit.append(db, s.audit_key.encode(), name, action, target, detail)
@@ -49,7 +53,7 @@ def _audit(db: Session, s: Settings, actor: User | str, action: str, target: str
 def create_user(db: Session, s: Settings, actor: User | str, username: str, password: str,
                 roles: set[str]) -> User:
     username = username.strip().lower()
-    if not re.match(USERNAME_RE, username):
+    if not re.fullmatch(USERNAME_RE, username):
         raise RuleError("username: 3-64 chars, lower case letters, digits, . _ -")
     if not roles or not roles <= ROLES:
         raise RuleError(f"roles must be a non-empty subset of {sorted(ROLES)}")
@@ -90,11 +94,27 @@ def change_password(db: Session, s: Settings, actor: User, user_id: str, new_pas
     _audit(db, s, actor, "user.password_changed", user.id, username=user.username)
 
 
+def sign_out(db: Session, s: Settings, user: User) -> None:
+    user.token_version += 1                      # ends every token the user holds
+    _audit(db, s, user, "auth.logout", user.id)
+
+
+def _active_requester(db: Session, user_id: str) -> User:
+    """A request raised by someone who has since been disabled must not go through."""
+    user = db.get(User, user_id)
+    if not user.active:
+        raise RuleError("the person who raised this has been disabled; someone else must raise it again", 409)
+    return user
+
+
 # ---- catalogue ----------------------------------------------------------------------------------
 def upsert_product(db: Session, s: Settings, actor: User | str, code: str, name: str, features: list[str]) -> Product:
-    if not re.match(NAME_RE, code):
+    name = " ".join(name.split())
+    if not name:
+        raise RuleError("product name must not be empty")
+    if not _is_code(code):
         raise RuleError("product code: 2-40 chars, lower case, digits, _ -")
-    if not features or len(set(features)) != len(features) or not all(re.match(NAME_RE, f) for f in features):
+    if not features or len(set(features)) != len(features) or not all(map(_is_code, features)):
         raise RuleError("features: non-empty list of unique codes (lower case, digits, _ -)")
     p = db.get(Product, code)
     if p:
@@ -198,6 +218,7 @@ def approve_key_change(db: Session, s: Settings, ks: Keystore, actor: User, chan
     k = _pending_key_change(db, s, change_id)
     if k.requested_by == actor.id:
         raise RuleError("you cannot approve your own key change: a second person must approve", 403)
+    requester = _active_requester(db, k.requested_by)
     c = db.get(Customer, k.customer_id, with_for_update=True)
     if not c or not c.active:
         raise RuleError("customer is inactive", 409)
@@ -206,7 +227,6 @@ def approve_key_change(db: Session, s: Settings, ks: Keystore, actor: User, chan
     c.public_key, c.key_fp, c.key_version = key, fp, c.key_version + 1
     c.card = _sign_card(ks, c)
     k.status, k.decided_by, k.decided_at, k.decision_note = "approved", actor.id, utcnow(), note[:500]
-    requester = db.get(User, k.requested_by)
     _audit(db, s, actor, "customer.key_rotated", c.id, change=k.id, old_fp=old_fp, new_fp=fp,
            version=c.key_version, requested_by=requester.username)
     return c
@@ -267,7 +287,7 @@ def approve_request(db: Session, s: Settings, ks: Keystore, actor: User, request
     if not customer or not customer.active:
         raise RuleError("customer is inactive", 409)
     items = _check_items(db, r.items)                                    # catalogue may have changed
-    requester = db.get(User, r.requested_by)
+    requester = _active_requester(db, r.requested_by)
 
     now = utcnow()
     last = db.execute(select(IssuedLicence).where(IssuedLicence.customer_id == customer.id)

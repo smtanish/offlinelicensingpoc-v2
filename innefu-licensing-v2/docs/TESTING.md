@@ -26,12 +26,15 @@ Each claim below is something the design says should hold. Findings that break o
    The same holds for replacing a customer's key: a rep raises the change, a different approver approves it,
    and nothing changes before that.
 2. Roles are enforced on the server: reps request, approvers approve or reject, admins manage users and products.
-3. Requests can only name products and features in the catalogue, within the validity limit (366 days) and grace limit (30 days).
+3. Requests can only name products and features in the catalogue, within the validity limit (366 days) and
+   grace limit (30 days). A request from a user who has since been disabled cannot be approved. Malformed input
+   (wrong types, control or invisible characters, bodies over 64 KB) is refused, and errors reveal no internals.
 4. Login: generic errors; 5 failures from one address lock that user at that address only (so a stranger
    cannot lock a real rep out); 50 failures from all addresses in an hour lock the user everywhere; 20
    attempts a minute per address; 15-minute tokens. Limits are counted in the database, so they hold across
-   restarts. Disabling a user or changing a password ends their existing tokens; an admin password reset lifts
-   a lock.
+   restarts, and attempts sent at the same moment cannot outrun them. Disabling a user, changing a password or
+   logging out ends their existing tokens; an admin password reset lifts a lock. Changing your own password
+   needs the current one.
 5. A licence key can be downloaded only by its requester, its approver or an admin.
 6. The licence signing key is encrypted at rest and is never returned by any endpoint.
 7. The issuer never holds a customer's secret key. The client server generates it; the issuer receives only
@@ -98,7 +101,7 @@ Reason codes in `status`: `not_installed`, `no_licence`, `licence_invalid`, `lic
 `clock_back`, `expired`, `code_integrity`.
 
 To start from a clean client server: `python3 scripts/demo.py --fresh`.
-To run the automated tests: `pytest` (111 tests).
+To run the automated tests: `pytest` (156 tests).
 
 ## 5. Reporting
 

@@ -47,7 +47,7 @@ class Settings:
     lockout_minutes: int = 15
     user_lock_threshold: int = 50            # failures from ALL addresses in an hour lock the user everywhere
     login_rate_per_minute: int = 20          # attempts per client address
-    enable_docs: bool = True
+    enable_docs: bool = False                # Swagger UI; the test stack switches it on
     manage_schema: bool = True               # False when the issuer connects as the restricted database role
     audit_anchor_path: Path | None = None    # file (ideally copied off this server) that records the chain head
     audit_anchor_hours: float = 24

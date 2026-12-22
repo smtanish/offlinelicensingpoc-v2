@@ -162,7 +162,8 @@ CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON audit_log
 
 
 def make_engine(url: str):
-    kwargs = {"future": True, "pool_pre_ping": True}
+    # hide_parameters: an error message must not carry values (password hashes, names) into the log
+    kwargs = {"future": True, "pool_pre_ping": True, "hide_parameters": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
     engine = create_engine(url, **kwargs)

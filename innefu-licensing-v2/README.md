@@ -37,7 +37,7 @@ only the signed customer card and the signed licence.
 | `deploy/client/` | Client Docker Compose stack, policy, site and enforcer configuration, nginx configs |
 | `scripts/` | Setup, release build (Cython + signed code manifest), demo, dependency lock refresh |
 | `requirements-*.lock` | Exact, hash-pinned dependencies the images install (`--require-hashes`) |
-| `tests/` | Automated tests (111), no Docker needed |
+| `tests/` | Automated tests (156), no Docker needed |
 | `docs/` | `SETUP.md` (start here), `TESTING.md` (for the security test team) |
 
 ## Start here

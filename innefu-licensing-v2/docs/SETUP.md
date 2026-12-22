@@ -39,7 +39,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-Expected: `111 passed`. The tests cover the issuer (logins, roles, two-person approval, limits, audit log),
+Expected: `156 passed`, in about two minutes. The tests cover the issuer (logins, roles, two-person approval,
+limits, bad input, error answers, sessions, audit log),
 the licence manager (binding, sequence, clock, expiry, tampered files) and the enforcer.
 
 ### A4. Put it on GitHub as a new private repository

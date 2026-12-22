@@ -169,7 +169,7 @@ def test_disabling_a_user_kills_their_tokens(issuer):
 
 def test_password_change_kills_old_tokens(issuer):
     rep = issuer["auth"]("rep2")
-    assert issuer["c"].post("/api/me/password", json={"new_password": "An0ther-Passw0rd!"}, headers=rep).status_code == 200
+    assert issuer["c"].post("/api/me/password", json={"current_password": PW, "new_password": "An0ther-Passw0rd!"}, headers=rep).status_code == 200
     assert issuer["c"].get("/api/me", headers=rep).status_code == 401
 
 
@@ -383,7 +383,7 @@ def test_audit_chain_verifies_and_catches_edits_and_deletions(issuer):
 
 
 def test_errors_reveal_no_internals(issuer):
-    r = issuer["c"].get("/api/requests/does-not-exist", headers=issuer["auth"]("rep1"))
+    r = issuer["c"].get("/api/requests/00000000-0000-0000-0000-000000000000", headers=issuer["auth"]("rep1"))
     assert r.status_code == 404 and set(r.json()) == {"detail"}
     r = issuer["c"].post("/api/requests", content=b"{bad json", headers={**issuer["auth"]("rep1"),
                                                                            "Content-Type": "application/json"})

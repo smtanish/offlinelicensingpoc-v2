@@ -1,7 +1,7 @@
 """Login, access tokens and role checks.
 
-Access tokens are short-lived JWTs (HS256) carrying the user id and a token_version. Disabling a user or
-changing their password bumps token_version, which kills every token they hold.
+Access tokens are short-lived JWTs (HS256) carrying the user id and a token_version. Disabling a user,
+changing their password or logging out bumps token_version, which kills every token they hold.
 """
 from __future__ import annotations
 
@@ -30,23 +30,34 @@ def _count(db: Session, *conds) -> int:
     return db.execute(select(func.count()).select_from(LoginAttempt).where(*conds)).scalar_one()
 
 
-def login(db: Session, s: Settings, username: str, password: str, client: str) -> tuple[User, str]:
-    """Checks a login. Limits, all counted in the database:
+def check_credentials(db: Session, s: Settings, username: str, password: str, client: str) -> User:
+    """Checks a username and password. Limits, all counted in the database:
       * more than login_rate_per_minute attempts from one address in a minute -> 429
       * lockout_threshold failures for a user FROM ONE ADDRESS within lockout_minutes -> that user is locked at
         that address only, so a stranger cannot lock a real rep out of the office
       * user_lock_threshold failures for a user from ALL addresses within an hour -> locked everywhere
-    A locked user gets the same answer as a wrong password."""
+    A locked user gets the same answer as a wrong password.
+
+    The attempt is saved as a failure BEFORE the password is checked and corrected afterwards. Attempts sent at
+    the same moment therefore see each other and cannot outrun the limits. Commits its own work."""
     username = (username or "").strip().lower()[:64]
     client = (client or "-")[:64]
     now = utcnow()
     db.execute(delete(LoginAttempt).where(LoginAttempt.ts < now - timedelta(days=1)))
-    if _count(db, LoginAttempt.address == client, LoginAttempt.ts >= now - timedelta(minutes=1)) >= s.login_rate_per_minute:
+    mine = LoginAttempt(ts=now, username=username, address=client, ok=False)
+    db.add(mine)
+    db.commit()
+    others = LoginAttempt.id != mine.id
+
+    if _count(db, others, LoginAttempt.address == client,
+              LoginAttempt.ts >= now - timedelta(minutes=1)) >= s.login_rate_per_minute:
+        db.delete(mine)                                  # turned away unchecked, so not a failed guess
+        db.commit()
         raise AuthError("too many attempts, wait a minute", 429)
 
     def fail(user_id: str, why: str, **extra) -> None:
-        db.add(LoginAttempt(ts=now, username=username, address=client, ok=False))
         audit.append(db, s.audit_key.encode(), username or "-", "auth.failed", user_id, {"client": client, "why": why, **extra})
+        db.commit()
         raise AuthError("invalid username or password")
 
     user = db.execute(select(User).where(User.username == username)).scalar_one_or_none()
@@ -57,17 +68,25 @@ def login(db: Session, s: Settings, username: str, password: str, client: str) -
     last_ok = db.execute(select(func.max(LoginAttempt.ts)).where(
         LoginAttempt.username == username, LoginAttempt.address == client, LoginAttempt.ok.is_(True))).scalar_one()
     pair_since = max(t for t in (now - timedelta(minutes=s.lockout_minutes), last_ok) if t is not None)
-    pair_fails = _count(db, LoginAttempt.username == username, LoginAttempt.address == client,
+    pair_fails = _count(db, others, LoginAttempt.username == username, LoginAttempt.address == client,
                         LoginAttempt.ok.is_(False), LoginAttempt.ts > pair_since, *forgiven)
-    all_fails = _count(db, LoginAttempt.username == username, LoginAttempt.ok.is_(False),
+    all_fails = _count(db, others, LoginAttempt.username == username, LoginAttempt.ok.is_(False),
                        LoginAttempt.ts > now - timedelta(hours=1), *forgiven)
+    db.commit()                                          # hold no database lock during the slow password check
     if pair_fails >= s.lockout_threshold or all_fails >= s.user_lock_threshold:
         verify_password(password, DUMMY_HASH)
         fail(user.id, "locked", scope="address" if pair_fails >= s.lockout_threshold else "everywhere")
     if not verify_password(password, user.password_hash) or not user.active:
         fail(user.id, "password" if user.active else "disabled")
+    db.delete(mine)
     db.add(LoginAttempt(ts=now, username=username, address=client, ok=True))
-    audit.append(db, s.audit_key.encode(), username, "auth.login", user.id, {"client": client})
+    db.commit()
+    return user
+
+
+def login(db: Session, s: Settings, username: str, password: str, client: str) -> tuple[User, str]:
+    user = check_credentials(db, s, username, password, client)
+    audit.append(db, s.audit_key.encode(), user.username, "auth.login", user.id, {"client": (client or "-")[:64]})
     return user, issue_token(s, user)
 
 
