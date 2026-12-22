@@ -43,23 +43,6 @@ Expected: `156 passed`, in about two minutes. The tests cover the issuer (logins
 limits, bad input, error answers, sessions, audit log),
 the licence manager (binding, sequence, clock, expiry, tampered files) and the enforcer.
 
-### A4. Put it on GitHub as a new private repository
-
-The repository is **https://github.com/smtanish/offlinelicensingpoc-v2** (private). The project sits in its
-`innefu-licensing-v2/` folder. It was uploaded through the browser, because the git CLI cannot be installed
-on the office laptop:
-
-1. On github.com, create a new **private** repository with no README.
-2. Choose **Add file → Upload files** and drag in the unzipped `innefu-licensing-v2` folder. Leave out
-   `.venv`, `.pytest_cache` and every `__pycache__` folder.
-3. Windows hides `.gitignore`, so create it with **Add file → Create new file** and paste its contents.
-4. Before sharing, check that none of these appear in the repository: `secrets`, `keys`, `release_keys`,
-   `.pem`, `.key`, `.lic`, `.bundle`, `.venv`.
-
-To give the security team access: **Settings → Collaborators → Add people**, with read access.
-
-Changing a file later: see the end of Part C.
-
 ---
 
 ## Part B — Linux VM with Docker (full system)
