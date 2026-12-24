@@ -27,5 +27,5 @@ DOCKER_BUILDKIT=1 docker build $NET -f deploy/client/Dockerfile.manager \
   -t innefu/licence-manager:$VERSION .
 echo "== enforcer"
 docker build $NET -q -f deploy/client/Dockerfile.enforcer -t innefu/licence-enforcer:$VERSION . >/dev/null
-docker run --rm --entrypoint python3 innefu/licence-manager:$VERSION -I -S /app/run_manager.py verify-code
+docker run --rm --entrypoint python3 innefu/licence-manager:$VERSION -B -I -S /app/run_manager.py verify-code
 echo "release built."

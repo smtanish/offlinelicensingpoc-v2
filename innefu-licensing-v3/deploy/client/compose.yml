@@ -37,7 +37,7 @@ services:
     networks: [front, inner]
     extra_hosts: ["host.docker.internal:host-gateway"]   # for a product that is not in a container
     healthcheck:
-      test: ["CMD", "python3", "-I", "-S", "-c", "import http.client as h, os, ssl, sys;
+      test: ["CMD", "python3", "-B", "-I", "-S", "-c", "import http.client as h, os, ssl, sys;
              tls = os.path.exists('/etc/innefu-licence/tls/cert.pem');
              c = h.HTTPSConnection('127.0.0.1', 8080, timeout=3, context=ssl._create_unverified_context()) if tls
              else h.HTTPConnection('127.0.0.1', 8080, timeout=3);
