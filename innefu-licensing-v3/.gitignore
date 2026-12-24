@@ -1,0 +1,23 @@
+# Secrets and keys: never commit these
+deploy/office/secrets/
+deploy/client/secrets/
+release_keys/
+keys/
+*.key
+*.pem
+*.lic
+*.bundle
+*.product
+test-server/
+server-request.txt
+deploy/client/incoming/
+deploy/client/config/
+
+# Build and run output
+dist/
+build/
+*.db
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
