@@ -1,0 +1,45 @@
+# STAND-IN for Argus as it is already installed at a client: three nginx containers in front of two Django APIs
+# and an NLP API, plus an ETL container. None of this is the real Argus, and none of it is shipped.
+# It knows nothing about licensing, just like the real one. It stands for the client's own, separate install.
+name: standin-argus
+
+services:
+  nginx-v1:
+    container_name: nginx-v1
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/v1.conf:/etc/nginx/conf.d/default.conf:ro"]
+    networks: [argus]
+    depends_on: [django-v1]
+  nginx-v2:
+    container_name: nginx-v2
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/v2.conf:/etc/nginx/conf.d/default.conf:ro"]
+    networks: [argus]
+    depends_on: [django-v2]
+  nginx-nlp:
+    container_name: nginx-nlp
+    image: nginx:1.27-alpine
+    volumes: ["./nginx/nlp.conf:/etc/nginx/conf.d/default.conf:ro"]
+    networks: [argus]
+    depends_on: [nlp]
+  django-v1:
+    image: innefu/standin-service
+    environment: {SERVICE_NAME: django-v1}
+    networks: [argus]
+  django-v2:
+    image: innefu/standin-service
+    environment: {SERVICE_NAME: django-v2, REQUIRE_BEARER: "1"}
+    networks: [argus]
+  nlp:
+    image: innefu/standin-service
+    environment: {SERVICE_NAME: nlp}
+    networks: [argus]
+  etl:
+    container_name: innefu-etl
+    image: innefu/standin-service
+    command: ["/opt/venv/bin/python", "-u", "-m", "standin.service.etl"]
+    init: true
+    networks: [argus]
+
+networks:
+  argus: {}

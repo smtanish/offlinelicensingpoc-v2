@@ -1,0 +1,16 @@
+# A made-up second product. It exists only to show, in the demo, that a product is added with a file and a
+# licence, and without building the middleware again. It is also a small template for a real product file.
+
+[product]
+code = "sample"
+name = "Sample product"
+revision = 1
+
+[features]
+reports = "Reports API"
+
+[[api]]
+path = "/sample/"
+feature = "reports"
+usual_address = "http://sample-web:8000"
+usual_port = 8201

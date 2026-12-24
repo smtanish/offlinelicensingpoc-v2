@@ -1,0 +1,69 @@
+# The licensing middleware on a client server: two containers, both real. This file is the same for every client
+# and every product, and names none of them.
+#   app -> licence-manager -> the product's own containers (installed separately, not changed by this file)
+#   enforcer (the only one with the Docker socket) stops and starts product containers on the manager's word
+# What differs per server is in config/, and in compose.site.yml, which innefu.sh writes: the published ports and
+# the product networks to join. Use ./innefu.sh rather than editing either by hand.
+name: innefu-licensing
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "5"}}
+
+services:
+  licence-manager:
+    <<: *hardening
+    image: innefu/licence-manager:3.1
+    # It starts as root with no capability except changing user, reads the hardware UUID (only root can),
+    # then becomes the unprivileged user 10001 for good. It is PID 1 itself, so it gets stop signals directly.
+    cap_add: [SETUID, SETGID]
+    volumes:
+      - licence-data:/var/lib/innefu-licence
+      - licence-backup:/var/lib/innefu-licence-backup
+      # The machine fingerprint: this server's own identifiers, read-only.
+      - /sys:/host/sys:ro
+      - type: bind
+        source: /etc/machine-id
+        target: /host/etc/machine-id
+        read_only: true
+        bind: {create_host_path: false}
+      - ./config:/etc/innefu-licence:ro,z        # site.toml, products/, tls/ (z: for SELinux)
+      - ./incoming:/incoming:ro,z                # where licence files are copied
+    secrets: [enforcer_secret]
+    networks: [front, inner]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # for a product that is not in a container
+    healthcheck:
+      test: ["CMD", "python3", "-I", "-S", "-c", "import http.client as h, os, ssl, sys;
+             tls = os.path.exists('/etc/innefu-licence/tls/cert.pem');
+             c = h.HTTPSConnection('127.0.0.1', 8080, timeout=3, context=ssl._create_unverified_context()) if tls
+             else h.HTTPConnection('127.0.0.1', 8080, timeout=3);
+             c.request('GET', '/__licence/health'); sys.exit(c.getresponse().status != 200)"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+
+  enforcer:
+    <<: *hardening
+    init: true                                 # a tiny init as PID 1, so stop signals are handled promptly
+    image: innefu/licence-enforcer:3.1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config:/etc/innefu-enforcer:ro,z
+    secrets: [enforcer_secret]
+    networks: [inner]                          # no published port
+
+networks:
+  front: {}
+  inner:
+    internal: true
+
+volumes:
+  licence-data: {}
+  licence-backup: {}
+
+secrets:
+  enforcer_secret: {file: ./secrets/enforcer_secret.txt}

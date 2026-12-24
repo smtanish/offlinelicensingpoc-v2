@@ -1,0 +1,7 @@
+# The published ports of the stand-in Argus, in a file of their own so the demo can show both situations:
+#   docker compose -f compose.yml -f ports.yml up -d    before: the desktop app talks to Argus directly
+#   docker compose -f compose.yml up -d                 after:  the ports are free for the middleware to take over
+services:
+  nginx-v1: {ports: ["8101:80"]}
+  nginx-v2: {ports: ["8102:80"]}
+  nginx-nlp: {ports: ["8103:80"]}

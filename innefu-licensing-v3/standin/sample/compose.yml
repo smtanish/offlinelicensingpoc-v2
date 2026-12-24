@@ -1,0 +1,7 @@
+# STAND-IN for a second product, installed later from its own hard disk. See products/sample.toml.
+name: standin-sample
+services:
+  web:
+    container_name: sample-web
+    image: innefu/standin-service
+    environment: {SERVICE_NAME: sample}

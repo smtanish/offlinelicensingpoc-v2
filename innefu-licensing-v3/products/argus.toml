@@ -1,0 +1,42 @@
+# Argus: what the middleware and the issuer need to know about it.
+#
+# !! ASSUMED VALUES !!  Everything marked ASSUMED describes the stand-in in standin/argus, not the real Argus.
+# Ask the Argus team for the real values (docs/PRODUCTS.md lists the questions), correct them here, raise
+# `revision`, and sign the file again. No image has to be rebuilt.
+
+[product]
+code = "argus"
+name = "Argus"
+revision = 1
+max_upload_mb = 50                         # ASSUMED: largest file the app uploads
+timeout_seconds = 60                       # ASSUMED: longest wait for an answer
+
+[features]                                 # ASSUMED: what is sold separately. These codes go into licences.
+analytics = "Case and analytics APIs (Django v1 and v2)"
+nlp = "NLP API"
+etl = "ETL processing"
+ocr = "OCR"
+export = "Export"
+
+[[api]]
+path = "/v1/"                              # path at the middleware's own port
+feature = "analytics"
+usual_address = "http://nginx-v1:80"       # ASSUMED: nginx container name and the port inside it
+usual_port = 8101                          # ASSUMED: port the desktop app calls today
+
+[[api]]
+path = "/v2/"
+feature = "analytics"
+usual_address = "http://nginx-v2:80"       # ASSUMED
+usual_port = 8102                          # ASSUMED
+
+[[api]]
+path = "/nlp/"
+feature = "nlp"
+usual_address = "http://nginx-nlp:80"      # ASSUMED
+usual_port = 8103                          # ASSUMED
+
+[[stop]]                                   # stopped while the licence does not cover argus/etl
+group = "argus-etl"
+feature = "etl"
+usual_containers = ["innefu-etl"]          # ASSUMED: the ETL container's name

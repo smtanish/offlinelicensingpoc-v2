@@ -1,0 +1,91 @@
+# OFFICE side (at Innefu): the issuer and its database. Clients never run this.
+# Start with scripts/setup_office.sh, which creates the secrets below first.
+name: innefu-office
+
+services:
+  issuer-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: issuer
+      POSTGRES_DB: issuer
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes:
+      - issuer-db-v3:/var/lib/postgresql/data
+    networks: [office-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U issuer -d issuer"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  # One-off: creates the schema, the audit-log trigger and the restricted role the issuer runs as.
+  # Only this uses the database OWNER password.  Run:  docker compose run --rm issuer-init
+  issuer-init:
+    image: innefu/licence-issuer:3.1
+    profiles: ["tools"]
+    command: ["issuer-cli", "init-db"]
+    environment:
+      ISSUER_OWNER_DATABASE_URL: "postgresql+psycopg://issuer:{password}@issuer-db:5432/issuer"
+      ISSUER_OWNER_DATABASE_PASSWORD_FILE: /run/secrets/db_password
+      ISSUER_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+    secrets: [db_password, db_app_password]
+    depends_on:
+      issuer-db:
+        condition: service_healthy
+    networks: [office-internal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  issuer:
+    image: innefu/licence-issuer:3.1
+    environment:
+      # The running issuer connects as issuer_app: no schema changes, no DELETE, audit log insert-only.
+      ISSUER_DATABASE_URL: "postgresql+psycopg://issuer_app:{password}@issuer-db:5432/issuer"
+      ISSUER_DATABASE_PASSWORD_FILE: /run/secrets/db_app_password
+      ISSUER_MANAGE_SCHEMA: "false"
+      ISSUER_AUDIT_ANCHOR_FILE: /anchors/audit-anchors.log   # copy this file off the server regularly
+      ISSUER_AUDIT_ANCHOR_HOURS: "24"
+      ISSUER_KEYSTORE_PATH: /data/keystore.json
+      ISSUER_KEY_PASSPHRASE_FILE: /run/secrets/key_passphrase
+      ISSUER_JWT_SECRET_FILE: /run/secrets/jwt_secret
+      ISSUER_AUDIT_KEY_FILE: /run/secrets/audit_key
+      ISSUER_ENABLE_DOCS: "true"          # Swagger UI at /docs for testing; set "false" in production
+      ISSUER_MAX_LICENCE_DAYS: "366"
+    secrets: [db_app_password, key_passphrase, jwt_secret, audit_key, tls_key, tls_cert]
+    volumes:
+      - issuer-data-v3:/data
+      - issuer-anchors-v3:/anchors
+    ports:
+      - "8443:8443"                       # HTTPS (self-signed certificate in this test setup)
+    depends_on:
+      issuer-db:
+        condition: service_healthy
+    networks: [office-internal, office-front]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  office-internal:
+    internal: true                        # the database is not reachable from outside
+  office-front: {}
+
+volumes:
+  issuer-db-v3: {}
+  issuer-data-v3: {}
+  issuer-anchors-v3: {}
+
+secrets:
+  db_password:    {file: ./secrets/db_password.txt}       # database owner: used only by issuer-init
+  db_app_password: {file: ./secrets/db_app_password.txt}  # restricted role the issuer runs as
+  key_passphrase: {file: ./secrets/key_passphrase.txt}
+  jwt_secret:     {file: ./secrets/jwt_secret.txt}
+  audit_key:      {file: ./secrets/audit_key.txt}
+  tls_key:        {file: ./secrets/tls_key.pem}
+  tls_cert:       {file: ./secrets/tls_cert.pem}

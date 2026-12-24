@@ -1,0 +1,3 @@
+# Build-only tools for compiling the licence manager (Docker build stage)
+cython>=3.0,<4
+setuptools>=70
